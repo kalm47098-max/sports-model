@@ -9,3 +9,4 @@ python3 -m pip install -q -r requirements.txt
 python3 src/fetch_data.py
 python3 -W ignore src/daily.py "$@"
 python3 -W ignore src/season.py
+python3 src/grade.py

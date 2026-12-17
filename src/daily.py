@@ -9,6 +9,7 @@
 4. Writes reports/daily/<date>.md and .csv, and prints the review table.
 NBA injuries: put names of players ruled out (one per line) in --outs FILE (default data/outs_today.txt).
 A line "+Name" means that player is confirmed playing even if they missed the last game.
+A line "+Name@TEAM" (e.g. "+Aaron Gordon@LAC") means the player was traded to TEAM: counted there, dropped from his old team.
 Without it the model assumes each team plays the roster from its last game."""
 import argparse, json, os, re, subprocess, sys, urllib.request, datetime as dt
 import numpy as np, pandas as pd
@@ -113,11 +114,19 @@ def predict(sport, start, end, outs):
         pb = pd.read_parquet(f"{D}/nba_espn_player/player_box_{yr}.parquet", columns=["game_date", "athlete_id", "athlete_display_name", "team_id", "minutes"])
         pb = pb[pd.to_numeric(pb.minutes, errors="coerce") > 0]; pb["team_id"] = pb.team_id.astype(int)
         lo = {o.lower() for o in outs if not o.startswith("+")}
-        ins = {o[1:].strip().lower() for o in outs if o.startswith("+")}  # "+Name" = confirmed playing
+        # "+Name" = confirmed playing; "+Name@TEAM" = traded to TEAM (counted there, dropped from the old team)
+        ins = {}
+        for o in outs:
+            if o.startswith("+"):
+                n, _, t = o[1:].partition("@"); ins[n.strip().lower()] = t.strip().upper() or None
+        moved = {n for n, t in ins.items() if t}
+        latest_team = pb.sort_values("game_date").groupby("athlete_id").team_id.last()   # catches trades once the player has played for his new team
         def lineup(team, ab):
             last = pb[pb.team_id == team]; last = last[last.game_date == last.game_date.max()]
-            ids = [i for i, n in zip(last.athlete_id, last.athlete_display_name) if n.lower() not in lo]
-            ids += [a for a, r in pv.iterrows() if str(r.athlete_display_name).lower() in ins and r.team_abbreviation == ab and a not in ids]
+            ids = [i for i, n in zip(last.athlete_id, last.athlete_display_name)
+                   if n.lower() not in lo and latest_team.get(i, team) == team and not (n.lower() in moved and ins[n.lower()] != ab)]
+            ids += [a for a, r in pv.iterrows() if str(r.athlete_display_name).lower() in ins and a not in ids
+                    and (ins[str(r.athlete_display_name).lower()] or r.team_abbreviation) == ab]
             v = pv.reindex(ids)
             return float(v.contrib.fillna(0).sum()), float(v.pm_contrib.fillna(0).sum())
         for i, r in up.iterrows():

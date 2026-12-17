@@ -11,7 +11,7 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
    (`min_close_ts` avoids stale cached copies. If this machine's shell can reach the API,
    step 1 is skipped automatically; in the build session it could not, so prices were read with a web-fetch tool.)
    A file older than 6 hours is refused.
-2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game.
+2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game, and `+Name@TEAM` (for example `+Aaron Gordon@LAC`) for a player traded to TEAM who hasn't played for them yet. Once a traded player has played for his new team, the model moves him by itself.
    Without it, each team is assumed to play the roster from its last game; the sheet names stars that missed that game.
 3. Run, from a fresh copy of this repository or the existing folder:
 
@@ -25,8 +25,11 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
      may come from injury news say "check injuries first". Flagged rows are appended to `reports/flag_log.csv`.
    - `reports/season/<US date>.md` and `_games.csv`, `_nba_teams.csv`, `_nfl_teams.csv`: every remaining game this
      season with the model's chance (and Kalshi price and edge where a market is open), and projected team records.
+   - `reports/graded.md` and `.csv`: every flagged pick in `reports/flag_log.csv` scored against the final result
+     (won or lost, profit per $1 contract at the logged ask after the fee). Run on its own with `python3 src/grade.py`.
    Whole run: about 1.5 minutes on a fresh copy. Pass `--date YYYY-MM-DD` to review another day.
-   Data files and reports are not kept in git (`.gitignore`); they are rebuilt each run.
+   Data files and reports are not kept in git (`.gitignore`); they are rebuilt each run. The pick log only builds up where
+   the folder is kept between runs (the project folder); a fresh copy starts with an empty log.
 
 ## Models
 Features (all pre-game): margin-of-victory Elo, fast/slow point-margin ratings, season margin, rest/back-to-back, home edge.
