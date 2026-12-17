@@ -1,0 +1,5 @@
+# Recent NBA trades the model can't see yet (a traded player only moves to his new team in the data once he plays for it).
+# One line per player: +Name@TEAM, with ESPN team abbreviations. Read by src/daily.py together with data/outs_today.txt.
+# A line can stay after the player has played for his new team; it then changes nothing.
+# Dec 17, 2026: Aaron Gordon traded from Denver to the Clippers (game previews, Dec 17).
++Aaron Gordon@LAC

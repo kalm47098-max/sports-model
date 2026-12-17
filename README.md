@@ -11,7 +11,7 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
    (`min_close_ts` avoids stale cached copies. If this machine's shell can reach the API,
    step 1 is skipped automatically; in the build session it could not, so prices were read with a web-fetch tool.)
    A file older than 6 hours is refused.
-2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game, and `+Name@TEAM` (for example `+Aaron Gordon@LAC`) for a player traded to TEAM who hasn't played for them yet. Once a traded player has played for his new team, the model moves him by itself.
+2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game, and `+Name@TEAM` (for example `+Aaron Gordon@LAC`) for a player traded to TEAM who hasn't played for them yet. Once a traded player has played for his new team, the model moves him by itself. Trades worth keeping go in `trades.txt` (committed, read every run).
    Without it, each team is assumed to play the roster from its last game; the sheet names stars that missed that game.
 3. Run, from a fresh copy of this repository or the existing folder:
 

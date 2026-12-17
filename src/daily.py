@@ -174,6 +174,8 @@ def main():
     a = ap.parse_args()
     if not a.no_refresh: refresh()
     outs = [l.strip() for l in open(a.outs)] if os.path.exists(a.outs) else []
+    trades = f"{BASE}/trades.txt"   # committed list of recent trades, so a fresh copy knows them
+    outs += [l.strip() for l in open(trades)] if os.path.exists(trades) else []
     outs = [o for o in outs if o and not o.startswith("#")]
     day = pd.Timestamp(a.date)
     preds = pd.concat([predict("nba", day, day + pd.Timedelta(days=1), outs),
