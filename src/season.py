@@ -70,6 +70,12 @@ def main():
         out.append(up[["sport", "date", "away_c", "home_c", "p_home"]])
     g = pd.concat(out, ignore_index=True)
     g["sport"] = g.sport.str.upper(); g["game"] = g.away_c + " at " + g.home_c
+    dpath = os.path.join(os.path.dirname(D), "reports", "daily", f"{a.date}.csv")
+    if os.path.exists(dpath):   # next 1-2 days: use the daily sheet, which applies tonight's injury list
+        dd = pd.read_csv(dpath); dd = dd[dd.team == dd.game.str.split(" at ").str[1]]
+        dd = dd.assign(date=pd.to_datetime(dd.date))[["sport", "date", "game", "model"]]
+        g = g.merge(dd, on=["sport", "date", "game"], how="left")
+        g["p_home"] = g.model.fillna(g.p_home); g = g.drop(columns="model")
     g["fav"] = np.where(g.p_home >= 0.5, g.home_c, g.away_c); g["fav_p"] = np.where(g.p_home >= 0.5, g.p_home, 1 - g.p_home).round(3)
     g["p_home"] = g.p_home.round(3)
     # attach Kalshi prices where markets are open
@@ -78,13 +84,13 @@ def main():
         k = pd.concat([k[[x is not None for x in pt]].reset_index(drop=True), pd.DataFrame([x for x in pt if x])], axis=1)
         k = k.rename(columns={"date": "kdate", "side": "team"}); k["sport"] = k.sport.str.upper(); k["kdate"] = pd.to_datetime(k.kdate)
         for side in ("home", "away"):
-            kk = k[k.team == k[side]][["sport", "kdate", "away", "home", "yes_ask"]].rename(columns={"yes_ask": f"ask_{side}"})
-            g = g.merge(kk, left_on=["sport", "away_c", "home_c"], right_on=["sport", "away", "home"], how="left").drop(columns=["away", "home"])
-            g = g[(g.kdate.isna()) | ((g.kdate - g.date).abs() <= pd.Timedelta(days=1))].drop(columns="kdate")
+            kk = k[k.team == k[side]][["sport", "kdate", "away", "home", "yes_ask"]].rename(
+                columns={"yes_ask": f"ask_{side}", "kdate": "date", "away": "away_c", "home": "home_c"})
+            g = g.merge(kk.drop_duplicates(["sport", "date", "away_c", "home_c"]), on=["sport", "date", "away_c", "home_c"], how="left")
         fee = lambda p: np.ceil(7 * p * (1 - p) - 1e-9) / 100
         g["edge_home"] = (g.p_home - g.ask_home - fee(g.ask_home)).round(3)
         g["edge_away"] = ((1 - g.p_home) - g.ask_away - fee(g.ask_away)).round(3)
-    g = g.sort_values(["date", "sport"]).drop_duplicates(["sport", "date", "game"])
+    g = g.sort_values(["date", "sport"]).drop_duplicates(["sport", "date", "game"]); g["date"] = pd.to_datetime(g.date).dt.strftime("%Y-%m-%d")
     g.to_csv(f"{R}/{a.date}_games.csv", index=False)
     priced = g.dropna(subset=["ask_home"]) if "ask_home" in g else g.iloc[:0]
     if len(priced):
