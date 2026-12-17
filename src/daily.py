@@ -1,0 +1,207 @@
+"""Daily review sheet: today's NBA and NFL model probabilities vs Kalshi prices. READ ONLY: no sign-in, no orders.
+
+    python3 /mnt/project-files/sports-model/src/daily.py [--kalshi FILE] [--outs FILE] [--date YYYY-MM-DD] [--no-refresh]
+
+1. Refreshes data from GitHub (ESPN NBA schedules/box scores via sportsdataverse, nflverse games/injuries/stats).
+2. Rebuilds features and fits the final models on every completed game.
+3. Reads Kalshi game-winner prices: tries the public API directly; if this machine can't reach it, reads --kalshi FILE
+   (CSV with columns ticker,yes_bid,yes_ask; prices in dollars, e.g. 0.55). Default FILE: data/kalshi_today.csv.
+4. Writes reports/daily/<date>.md and .csv, and prints the review table.
+NBA injuries: put names of players ruled out (one per line) in --outs FILE (default data/outs_today.txt).
+A line "+Name" means that player is confirmed playing even if they missed the last game.
+Without it the model assumes each team plays the roster from its last game."""
+import argparse, json, os, re, subprocess, sys, urllib.request, datetime as dt
+import numpy as np, pandas as pd
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); D = f"{BASE}/data"; SRC = f"{BASE}/src"
+sys.path.insert(0, SRC)
+EDGE_FLAG = 0.05     # flag only when model beats the ask by 5+ points after fees (from the user's own rule)
+
+def kalshi_fee(p):   # Kalshi taker fee per $1 contract: 0.07 * P * (1-P), rounded up to the cent
+    return np.ceil(0.07 * p * (1 - p) * 100) / 100
+
+def refresh():
+    yr = dt.date.today().year + (1 if dt.date.today().month >= 8 else 0)      # NBA season end year
+    nfl_season = dt.date.today().year if dt.date.today().month >= 3 else dt.date.today().year - 1
+    rel = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
+    nv = "https://github.com/nflverse/nflverse-data/releases/download"
+    jobs = [(f"{rel}/espn_nba_schedules/nba_schedule_{yr}.parquet", f"{D}/nba_espn/nba_schedule_{yr}.parquet"),
+            (f"{rel}/espn_nba_player_boxscores/player_box_{yr}.parquet", f"{D}/nba_espn_player/player_box_{yr}.parquet"),
+            ("https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv", f"{D}/nfl_games.csv"),
+            (f"{nv}/injuries/injuries_{nfl_season}.parquet", f"{D}/nfl_extra/injuries_{nfl_season}.parquet"),
+            (f"{nv}/stats_player/stats_player_week_{nfl_season}.parquet", f"{D}/nfl_extra/stats_player_week_{nfl_season}.parquet")]
+    for url, path in jobs:
+        tmp = path + ".tmp"
+        r = subprocess.run(["curl", "-sfL", "-m", "120", "-o", tmp, url])
+        if r.returncode == 0 and os.path.getsize(tmp) > 1000:
+            os.replace(tmp, path)
+        else:
+            print(f"warning: could not refresh {os.path.basename(path)}; using the saved copy", file=sys.stderr)
+            if os.path.exists(tmp): os.remove(tmp)
+    for mod in ("nba_features.py", "nfl_features.py"):
+        subprocess.run([sys.executable, "-W", "ignore", f"{SRC}/{mod}"], cwd=SRC, check=True, stdout=subprocess.DEVNULL)
+
+# Kalshi team codes -> our codes
+NBA_K = {"SAS": "SA", "NYK": "NY", "NOP": "NO", "GSW": "GS", "UTA": "UTAH", "WAS": "WSH", "PHX": "PHX", "BKN": "BKN"}
+NFL_K = {"JAC": "JAX", "LAR": "LA"}
+NBA_CODES = ["ATL", "BOS", "BKN", "CHA", "CHI", "CLE", "DAL", "DEN", "DET", "GSW", "HOU", "IND", "LAC", "LAL", "MEM", "MIA",
+             "MIL", "MIN", "NOP", "NYK", "OKC", "ORL", "PHI", "PHX", "POR", "SAC", "SAS", "TOR", "UTA", "WAS"]
+NFL_CODES = ["ARI", "ATL", "BAL", "BUF", "CAR", "CHI", "CIN", "CLE", "DAL", "DEN", "DET", "GB", "HOU", "IND", "JAC", "KC",
+             "LAC", "LAR", "LV", "MIA", "MIN", "NE", "NO", "NYG", "NYJ", "PHI", "PIT", "SEA", "SF", "TB", "TEN", "WAS"]
+MON = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)}
+
+def parse_ticker(t):
+    m = re.match(r"KX(NBA|NFL)GAME-(\d\d)([A-Z]{3})(\d\d)([A-Z]+)-([A-Z]+)$", str(t).strip())
+    if not m: return None
+    lg, yy, mon, dd, pair, side = m.groups()
+    codes = NBA_CODES if lg == "NBA" else NFL_CODES
+    for c in codes:
+        if pair.startswith(c) and pair[len(c):] in codes:
+            away, home = c, pair[len(c):]; break
+    else:
+        return None
+    mp = NBA_K if lg == "NBA" else NFL_K
+    return dict(sport=lg.lower(), date=dt.date(2000 + int(yy), MON[mon], int(dd)), away=mp.get(away, away),
+                home=mp.get(home, home), side=mp.get(side, side))
+
+def kalshi_prices(path):
+    rows = []
+    for series in ("KXNBAGAME", "KXNFLGAME"):
+        try:
+            url = f"https://external-api.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=1000"
+            with urllib.request.urlopen(url, timeout=20) as r:
+                for mk in json.load(r).get("markets", []):
+                    rows.append(dict(ticker=mk["ticker"], yes_bid=float(mk.get("yes_bid_dollars") or 0),
+                                     yes_ask=float(mk.get("yes_ask_dollars") or 0)))
+        except Exception:
+            pass
+    src = "Kalshi public API (live)"
+    if not rows:
+        if not os.path.exists(path):
+            print(f"Kalshi API not reachable from this machine and {path} not found.\n"
+                  "Read https://external-api.kalshi.com/trade-api/v2/markets?series_ticker=KXNBAGAME&status=open and the same "
+                  "with KXNFLGAME (add &min_close_ts=<unix time> to get a fresh copy), save ticker,yes_bid,yes_ask to that CSV, "
+                  "and run again.", file=sys.stderr)
+            return pd.DataFrame(), "none"
+        age_h = (dt.datetime.now().timestamp() - os.path.getmtime(path)) / 3600
+        if age_h > 6:
+            print(f"{path} is {age_h:.0f} hours old; save fresh Kalshi prices first.", file=sys.stderr)
+            return pd.DataFrame(), "none (saved prices too old)"
+        k = pd.read_csv(path); rows = k.to_dict("records")
+        src = f"{os.path.basename(path)} (saved {dt.datetime.fromtimestamp(os.path.getmtime(path), dt.timezone.utc):%Y-%m-%d %H:%M} UTC)"
+    k = pd.DataFrame(rows)
+    parsed = k.ticker.map(parse_ticker)
+    k = k[parsed.notna()].copy()
+    k = pd.concat([k.reset_index(drop=True), pd.DataFrame(list(parsed.dropna())).reset_index(drop=True)], axis=1)
+    return k, src
+
+def predict(sport, start, end, outs):
+    from common import make_models
+    if sport == "nba":
+        from nba_features import FEATURES
+        df = pd.read_parquet(f"{D}/nba_features.parquet"); train = df[df.done & df.has_box & (df.season >= 2006)]
+    else:
+        from nfl_features import FEATURES
+        df = pd.read_parquet(f"{D}/nfl_features.parquet"); train = df[df.done & (df.season >= 2002)]
+    up = df[(~df.done) & (df.date >= pd.Timestamp(start)) & (df.date <= pd.Timestamp(end))].copy()
+    if up.empty: return up
+    notes = {}
+    if sport == "nba":
+        pv = pd.read_parquet(f"{D}/nba_player_values.parquet").set_index("athlete_id")
+        rec = pd.read_parquet(f"{D}/nba_team_recent_lineup.parquet").set_index("team_id")
+        yr = int(up.season.max())
+        pb = pd.read_parquet(f"{D}/nba_espn_player/player_box_{yr}.parquet", columns=["game_date", "athlete_id", "athlete_display_name", "team_id", "minutes"])
+        pb = pb[pd.to_numeric(pb.minutes, errors="coerce") > 0]; pb["team_id"] = pb.team_id.astype(int)
+        lo = {o.lower() for o in outs if not o.startswith("+")}
+        ins = {o[1:].strip().lower() for o in outs if o.startswith("+")}  # "+Name" = confirmed playing
+        def lineup(team, ab):
+            last = pb[pb.team_id == team]; last = last[last.game_date == last.game_date.max()]
+            ids = [i for i, n in zip(last.athlete_id, last.athlete_display_name) if n.lower() not in lo]
+            ids += [a for a, r in pv.iterrows() if str(r.athlete_display_name).lower() in ins and r.team_abbreviation == ab and a not in ids]
+            v = pv.reindex(ids)
+            return float(v.contrib.fillna(0).sum()), float(v.pm_contrib.fillna(0).sum())
+        for i, r in up.iterrows():
+            (lh, ph), (la, pa) = lineup(r.home_id, r.home), lineup(r.away_id, r.away)
+            rh = rec.loc[r.home_id] if r.home_id in rec.index else None; ra = rec.loc[r.away_id] if r.away_id in rec.index else None
+            up.loc[i, "lineup_val_diff"] = lh - la
+            up.loc[i, "lineup_delta_diff"] = (lh - (rh.recent if rh is not None else lh)) - (la - (ra.recent if ra is not None else la))
+            up.loc[i, "lineup_pm_diff"] = ph - pa
+            up.loc[i, "lineup_pm_delta_diff"] = (ph - (rh.recent_pm if rh is not None else ph)) - (pa - (ra.recent_pm if ra is not None else pa))
+        # who is assumed missing: valuable players whose latest team is this one but who missed the team's last game
+        pvn = pd.read_parquet(f"{D}/nba_player_values.parquet")
+        recent = pvn[pd.to_datetime(pvn.game_date) >= pd.Timestamp(start) - pd.Timedelta(days=30)]
+        for i, r in up.iterrows():
+            miss = []
+            for ab, tid in ((r.home, r.home_id), (r.away, r.away_id)):
+                last = pb[pb.team_id == tid]; played = set(last[last.game_date == last.game_date.max()].athlete_id)
+                top = recent[(recent.team_abbreviation == ab) & (recent.contrib > 4)]
+                miss += [f"{n} ({ab})" for a, n in zip(top.athlete_id, top.athlete_display_name) if a not in played and n.lower() not in lo and n.lower() not in ins]
+            notes[i] = ("assumed out (missed last game): " + ", ".join(miss)) if miss else ""
+    else:
+        for i, r in up.iterrows():
+            notes[i] = f"QBs: {r.away_qb_name} at {r.home_qb_name}" + ("" if r.inj_out_home or r.inj_out_away else "; injury report not out yet")
+    ps = []
+    for name, m in make_models(sport).items():
+        m.fit(train[FEATURES], train.home_win); ps.append(m.predict_proba(up[FEATURES])[:, 1])
+    up["p_home"] = np.mean(ps, axis=0)
+    up["note"] = pd.Series(notes)
+    up["away_c"] = up.away if sport == "nba" else up.away_team.replace({"OAK": "LV", "SD": "LAC", "STL": "LA"})
+    up["home_c"] = up.home if sport == "nba" else up.home_team.replace({"OAK": "LV", "SD": "LAC", "STL": "LA"})
+    up["sport"] = sport
+    return up[["sport", "date", "away_c", "home_c", "p_home", "note"]]
+
+def md(df):
+    if df.empty: return "None."
+    df = df.fillna("")
+    lines = ["| " + " | ".join(df.columns) + " |", "|" + "---|" * len(df.columns)]
+    lines += ["| " + " | ".join(str(v) for v in row) + " |" for row in df.itertuples(index=False)]
+    return "\n".join(lines)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--kalshi", default=f"{D}/kalshi_today.csv"); ap.add_argument("--outs", default=f"{D}/outs_today.txt")
+    ap.add_argument("--date", default=dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))).date().isoformat())  # US Eastern date
+    ap.add_argument("--no-refresh", action="store_true")
+    a = ap.parse_args()
+    if not a.no_refresh: refresh()
+    outs = [l.strip() for l in open(a.outs)] if os.path.exists(a.outs) else []
+    outs = [o for o in outs if o and not o.startswith("#")]
+    day = pd.Timestamp(a.date)
+    preds = pd.concat([predict("nba", day, day + pd.Timedelta(days=1), outs),
+                       predict("nfl", day, day + pd.Timedelta(days=6), outs)], ignore_index=True)
+    k, src = kalshi_prices(a.kalshi)
+    rows = []
+    for r in preds.itertuples(index=False):
+        for side, p in ((r.home_c, r.p_home), (r.away_c, 1 - r.p_home)):
+            row = dict(sport=r.sport.upper(), date=r.date.date(), game=f"{r.away_c} at {r.home_c}", team=side, model=round(p, 3), note=r.note)
+            if not k.empty:
+                m = k[(k.sport == r.sport) & (k.home == r.home_c) & (k.away == r.away_c) & (k.side == side) &
+                      (pd.to_datetime(k.date).dt.date.between(r.date.date() - dt.timedelta(days=1), r.date.date() + dt.timedelta(days=1)))]
+                if len(m):
+                    ask, bid = float(m.yes_ask.iloc[0]), float(m.yes_bid.iloc[0])
+                    row.update(kalshi_bid=bid, kalshi_ask=ask, fee=kalshi_fee(ask), edge_after_fee=round(p - ask - kalshi_fee(ask), 3))
+            rows.append(row)
+    out = pd.DataFrame(rows)
+    if "edge_after_fee" not in out: out["edge_after_fee"] = np.nan
+    out["flag"] = np.where(out.edge_after_fee >= EDGE_FLAG, "REVIEW", "")
+    # the market beats this model in every backtest, so a big gap usually means news the model lacks
+    out.loc[(out.flag == "REVIEW") & out.note.str.contains("assumed out|not out yet", na=False), "flag"] = "REVIEW (check injuries first)"
+    os.makedirs(f"{BASE}/reports/daily", exist_ok=True)
+    out.to_csv(f"{BASE}/reports/daily/{a.date}.csv", index=False)
+    flagged = out[out.flag.str.startswith("REVIEW")].sort_values("edge_after_fee", ascending=False)
+    with open(f"{BASE}/reports/daily/{a.date}.md", "w") as f:
+        f.write(f"# Model vs Kalshi, {a.date}\nPrices: {src}. Review only; nothing was traded.\n"
+                f"Flag rule: model chance minus the Kalshi ask minus the fee is at least {int(EDGE_FLAG*100)} points.\n"
+                "In backtests the betting market was more accurate than this model (NBA log loss 0.597 vs 0.604, NFL 0.610 vs 0.621), "
+                "so treat a flag as a question to check, not a trade.\n\n")
+        f.write("## Flagged for review\n" + (md(flagged) if len(flagged) else "None today.") + "\n\n")
+        f.write("## All games\n" + md(out) + "\n")
+    # running log of every flagged price, so later runs can check results and closing-line value
+    if len(flagged):
+        log = f"{BASE}/reports/flag_log.csv"
+        flagged.assign(logged_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), price_source=src) \
+               .to_csv(log, mode="a", header=not os.path.exists(log), index=False)
+    print(open(f"{BASE}/reports/daily/{a.date}.md").read())
+
+if __name__ == "__main__":
+    main()

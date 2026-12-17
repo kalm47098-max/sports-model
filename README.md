@@ -1,0 +1,61 @@
+# NBA + NFL win-probability models vs Kalshi
+
+## Daily review (one command)
+Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
+
+1. Save today's Kalshi game-winner prices to `data/kalshi_today.csv` with columns `ticker,yes_bid,yes_ask` (dollars, e.g. 0.55).
+   The public, no-login endpoints are
+   `https://external-api.kalshi.com/trade-api/v2/markets?series_ticker=KXNBAGAME&status=open&min_close_ts=<unix now>&limit=1000`
+   and the same with `KXNFLGAME`. (`min_close_ts` avoids stale cached copies. If this machine's shell can reach the API,
+   step 1 is skipped automatically; in the build session it could not, so prices were read with a web-fetch tool.)
+   A file older than 6 hours is refused.
+2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game.
+   Without it, each team is assumed to play the roster from its last game; the sheet names stars that missed that game.
+3. Run, from a fresh copy of this repository or the existing folder:
+
+       bash run_nightly.sh
+
+   That installs the Python packages (`requirements.txt`), downloads any missing data from public GitHub sources
+   (`src/fetch_data.py`, about 45 MB on a fresh copy, about 30 seconds), refreshes the current season, refits the models,
+   and writes:
+   - `reports/daily/<US date>.md` and `.csv`: every NBA game today and tomorrow and every NFL game in the next 7 days,
+     model chance, Kalshi bid/ask, fee, and edge after fee. Rows with edge >= 5 points are flagged; flags whose gap
+     may come from injury news say "check injuries first". Flagged rows are appended to `reports/flag_log.csv`.
+   - `reports/season/<US date>.md` and `_games.csv`, `_nba_teams.csv`, `_nfl_teams.csv`: every remaining game this
+     season with the model's chance (and Kalshi price and edge where a market is open), and projected team records.
+   Whole run: about 1.5 minutes on a fresh copy. Pass `--date YYYY-MM-DD` to review another day.
+   Data files and reports are not kept in git (`.gitignore`); they are rebuilt each run.
+
+## Models
+Features (all pre-game): margin-of-victory Elo, fast/slow point-margin ratings, season margin, rest/back-to-back, home edge.
+NBA: lineup-adjusted rating for every team from player values (decayed Game Score per minute and on-court plus-minus per
+minute, each shrunk to replacement, times usual minutes), summed over who plays, plus change vs the team's recent lineups.
+NFL: starting-QB value (decayed EPA per play, shrunk), QB change/experience, official injury report (non-QB players Out or
+Doubtful; share of team scrimmage yards held by injured skill players).
+Final model: average of logistic regression and LightGBM (settings chosen by walk-forward tuning).
+
+## Honest results (walk-forward: each season predicted only from earlier seasons)
+| | Accuracy | Log loss |
+|---|---|---|
+| NBA 2012–2027, first model (17,145 games) | 66.6% | 0.606 |
+| NBA with plus-minus player values + tuning | 67.0% | 0.605 (stacked 0.604) |
+| NBA betting market, games with prices (15,925) | 67.8% | 0.597 |
+| NBA last 3 seasons, games with prices: model vs market (1,869) | 66.9% vs 68.1% | 0.605 vs 0.595 |
+| NFL 2008–2026, first model (4,557 games) | 65.3% | 0.625 |
+| NFL with QB value + injury reports | 65.6% | 0.621 |
+| NFL last 3 seasons, improved | 66.2% | 0.611 |
+| NFL betting market | 66.5% | 0.610 |
+Tried and not helpful out of sample: isotonic calibration (worse), Platt scaling (no change; model already calibrated),
+stacking (tiny NBA gain, worse NFL), untuned boosting (worse than logistic). Market price + model features as a prior
+model matched the market but never beat it; flat betting on its disagreements lost money at every threshold over 100+ bets.
+Historical odds have one line per game (book and time unknown), so closing-line value could not be measured historically;
+`flag_log.csv` starts that record going forward.
+
+## Rebuild / research
+    cd src
+    python3 nba_features.py && python3 nfl_features.py          # feature tables
+    python3 backtest.py nba ; python3 backtest.py nfl          # first-version backtest + Kalshi-style betting sim
+    python3 experiments.py nba ; python3 experiments.py nfl    # feature, tuning, calibration, stacking, market-prior tests
+    python3 predict.py nba 2026-12-16 2026-12-17 --out "Luka Doncic"
+Data sources: sportsdataverse-data GitHub releases (ESPN NBA schedules/box scores), nflverse (games, injuries, player stats),
+kyleskom/NBA-Machine-Learning-Sports-Betting (historical NBA moneylines 2007–Jan 2026). `src/fetch_data.py` lists every file and URL.
