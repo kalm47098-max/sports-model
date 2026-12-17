@@ -6,7 +6,9 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
 1. Save today's Kalshi game-winner prices to `data/kalshi_today.csv` with columns `ticker,yes_bid,yes_ask` (dollars, e.g. 0.55).
    The public, no-login endpoints are
    `https://external-api.kalshi.com/trade-api/v2/markets?series_ticker=KXNBAGAME&status=open&min_close_ts=<unix now>&limit=1000`
-   and the same with `KXNFLGAME`. (`min_close_ts` avoids stale cached copies. If this machine's shell can reach the API,
+   and the same with `KXNFLGAME`. A market closes about 3 days after its game, so fetch in windows to keep each page small
+   (a web-fetch tool cuts long pages): add `&max_close_ts=<unix>` for about 2 days at a time, or use `&limit=40` and follow `cursor`.
+   (`min_close_ts` avoids stale cached copies. If this machine's shell can reach the API,
    step 1 is skipped automatically; in the build session it could not, so prices were read with a web-fetch tool.)
    A file older than 6 hours is refused.
 2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game.
