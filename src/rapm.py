@@ -151,6 +151,7 @@ def test():
             feats.append(pd.DataFrame({"game_id": games.game_id.values, "kind": kind, "rapm_diff": np.array(h) - np.array(a)}))
         print(mth, len(train), "stints", len(games), "games", file=sys.stderr)
     F = pd.concat(feats).pivot(index="game_id", columns="kind", values="rapm_diff").add_prefix("rapm_").reset_index()
+    F.to_parquet(f"{D}/nba_rapm_features.parquet")
     df = f.merge(F, on="game_id")
     df["month"] = df.date.dt.to_period("M")
     base = ["elo_diff", "mr_fast", "mr_slow", "hca", "season_margin_diff", "rest_diff", "b2b_home", "b2b_away", "lineup_val_diff", "lineup_delta_diff"]
