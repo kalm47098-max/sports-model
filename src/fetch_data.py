@@ -27,8 +27,8 @@ def jobs(research=False):
     if research:  # only for src/research_*.py: team box scores and three seasons of play-by-play (about 90 MB)
         for y in range(2008, nba_last + 1):
             j.append((f"{SDV}/espn_nba_team_boxscores/team_box_{y}.parquet", f"nba_espn_team/team_box_{y}.parquet", y == nba_last))
-        for y in range(2024, 2027):
-            j.append((f"{SDV}/espn_nba_pbp/play_by_play_{y}.parquet", f"nba_pbp/play_by_play_{y}.parquet", False))
+        for y in range(2024, nba_last + 1):
+            j.append((f"{SDV}/espn_nba_pbp/play_by_play_{y}.parquet", f"nba_pbp/play_by_play_{y}.parquet", y == nba_last))
     return j
 
 def main(current=False, research=False):
