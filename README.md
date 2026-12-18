@@ -74,5 +74,5 @@ kyleskom/NBA-Machine-Learning-Sports-Betting (historical NBA moneylines 2007–J
   weight on the model on top of the market was 0 in every season. `model_gap` stays on the sheet for information only.
 - **Sell target:** 85 cents, if a pick's live price reaches it (`reports/nba_cashout.md`).
 - Research scripts: `src/research_nba.py` (which stats predict winners), `src/research_matchup.py` (style matchups),
-  `src/research_cashout.py` (selling before the end), `src/rapm.py` (player ratings from play-by-play: `build`, then `test`). Results in `reports/nba_research.md`, `nba_matchups.md`, `nba_cashout.md`, `nba_rapm.md`.
+  `src/research_cashout.py` (selling before the end), `src/rapm.py` (player ratings from play-by-play: `build`, then `test`), `src/research_weights.py` (which factors belong in the model and whether the weights are right; run after `rapm.py test`). Results in `reports/nba_research.md`, `nba_matchups.md`, `nba_cashout.md`, `nba_rapm.md`, `nba_weights.md`.
   They need extra data first: `python3 src/fetch_data.py --research`.
