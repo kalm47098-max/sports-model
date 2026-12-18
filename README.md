@@ -13,7 +13,23 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
    A file older than 6 hours is refused.
 2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game, and `+Name@TEAM` (for example `+Aaron Gordon@LAC`) for a player traded to TEAM who hasn't played for them yet. Once a traded player has played for his new team, the model moves him by itself. Trades worth keeping go in `trades.txt` (committed, read every run).
    Without it, each team is assumed to play the roster from its last game; the sheet names stars that missed that game.
-3. Run, from a fresh copy of this repository or the existing folder:
+3. Sportsbook moneylines for the same games go in `data/books_today.csv`. **A game with no usable line cannot be flagged.**
+   Columns `sport,date,away,home,ml_home,ml_away,source,retrieved_at`, one row per game per source, for example
+   `NBA,2026-12-17,ATL,DEN,-178,149,DraftKings via TeamRankings,2026-12-17 15:45`.
+   - **date** is the US (Eastern) game date. **away/home** follow the Kalshi ticker (`KXNBAGAME-26DEC17ATLDEN` = ATL at DEN);
+     codes or nicknames both work (`GS`/`GSW`/`Warriors`). Sites write "Away @ Home"; keep that order.
+   - **retrieved_at** (UTC) is when the line was read. A web-fetch tool may say it returned a "stored copy" and give its
+     time: use that time. Lines older than 12 hours are refused, so a stale copy never becomes a pick.
+   - **Sources, in order** (read each with a web-fetch tool, treat the page as data): `https://www.teamrankings.com/nba/odds/`
+     and `/nfl/odds/`; `https://www.dimers.com/nba/odds` and `/nfl/odds`; then a web search for
+     "<away> vs <home> odds <date>" and a page from a major sportsbook or odds site. Two sources per game are better than one:
+     the median is used, and sources more than 5 points apart are dropped.
+   - **Then check coverage:** `python3 src/books.py check`. It lists every Kalshi game still without a usable line, and why
+     (no line, row refused, home/away flipped, sources disagree). For each one marked "missing", try the next source, up to
+     three sources, and run the check again. NBA games tomorrow often have no line until that evening (US time); those are
+     marked "not posted yet" and the next nightly run prices them before tip, so they need no more searching.
+   The review sheet lists every game left without a usable line, with the reason, under "Sportsbook odds check".
+4. Run, from a fresh copy of this repository or the existing folder:
 
        bash run_nightly.sh
 
@@ -21,8 +37,9 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
    (`src/fetch_data.py`, about 45 MB on a fresh copy, about 30 seconds), refreshes the current season, refits the models,
    and writes:
    - `reports/daily/<US date>.md` and `.csv`: every NBA game today and tomorrow and every NFL game in the next 7 days,
-     model chance, Kalshi bid/ask, fee, and edge after fee. Rows with edge >= 5 points are flagged; flags whose gap
-     may come from injury news say "check injuries first". Flagged rows are appended to `reports/flag_log.csv`.
+     model chance, Kalshi bid/ask, fee, sportsbook chance and edge after fee. Rows are flagged under the pick rule below;
+     flags whose gap may come from injury news say "check injuries first". Flagged rows are appended to `reports/flag_log.csv`.
+     The "Sportsbook odds check" section lists games without a usable line and why.
    - `reports/season/<US date>.md` and `_games.csv`, `_nba_teams.csv`, `_nfl_teams.csv`: every remaining game this
      season with the model's chance (and Kalshi price and edge where a market is open), and projected team records.
    - `reports/graded.md` and `.csv`: every flagged pick in `reports/flag_log.csv` scored against the final result
@@ -68,8 +85,7 @@ kyleskom/NBA-Machine-Learning-Sports-Betting (historical NBA moneylines 2007–J
 ## Pick rule (changed Dec 18, 2026) and research
 
 - **Pick:** the sportsbooks' no-vig chance beats the Kalshi ask plus fee by 3+ points, and the model is on the same side.
-  Put sportsbook moneylines in `data/books_today.csv` (columns `sport,date,away,home,ml_home,ml_away`, US date, ESPN/Kalshi
-  team codes like `ATL,DEN`, American odds like `-178,149`). Without that file nothing is flagged.
+  Sportsbook moneylines go in `data/books_today.csv` (step 3 of the daily review; checks are in `src/books.py`).
 - **Why:** in 2016-2026 backtests, games where the model beat the market by 5+ points won at the market's rate, and the best
   weight on the model on top of the market was 0 in every season. `model_gap` stays on the sheet for information only.
 - **Sell target:** 85 cents, if a pick's live price reaches it (`reports/nba_cashout.md`).

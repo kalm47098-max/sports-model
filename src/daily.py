@@ -202,15 +202,20 @@ def main():
     # market's rate, and the best weight on the model on top of the market was 0 in every season. So a model-vs-Kalshi gap
     # alone is not a pick. A pick needs Kalshi to be cheaper than the sportsbooks' consensus (the best predictor we have),
     # with the model on the same side. Sportsbook moneylines go in data/books_today.csv: sport,date,away,home,ml_home,ml_away.
+    import books as bk
+    good, rejected = bk.load(a.books)
     books = a.books if os.path.exists(a.books) else None
-    out["books_p"] = np.nan
-    if books:
-        b = pd.read_csv(books)
-        for i, r in out.iterrows():
-            m = b[(b.sport.str.upper() == r.sport) & (b.date.astype(str) == str(r.date)) & (r.game == b.away + " at " + b.home)]
-            if len(m):
-                ih, ia = [(-x / (-x + 100)) if x < 0 else (100 / (x + 100)) for x in (float(m.ml_home.iloc[0]), float(m.ml_away.iloc[0]))]
-                ph = ih / (ih + ia); out.loc[i, "books_p"] = round(ph if r.team == r.game.split(" at ")[1] else 1 - ph, 3)
+    games = out[["sport", "date", "game"]].drop_duplicates().copy()
+    games["away"] = games.game.str.split(" at ").str[0]; games["home"] = games.game.str.split(" at ").str[1]
+    hm = {}
+    if "kalshi_ask" in out:
+        h = out[out.team == out.game.str.split(" at ").str[1]].dropna(subset=["kalshi_ask"])
+        hm = {(r.sport, pd.Timestamp(r.date).date(), r.game.split(" at ")[0], r.team): (r.kalshi_bid + r.kalshi_ask) / 2 for r in h.itertuples()}
+    gm = bk.match(games[["sport", "date", "away", "home", "game"]], bk.consensus(good), hm)
+    gm.loc[gm.odds_status == "no line", "odds_status"] = [bk.why_missing(d, a.date, sp) for d, sp in gm.loc[gm.odds_status == "no line", ["date", "sport"]].values]
+    out = out.merge(gm[["sport", "date", "game", "books_p_home", "books_sources", "odds_status"]], on=["sport", "date", "game"], how="left")
+    out["books_p"] = np.where(out.team == out.game.str.split(" at ").str[1], out.books_p_home, 1 - out.books_p_home).round(3)
+    out = out.drop(columns="books_p_home")
     out["books_gap"] = (out.books_p - out.get("kalshi_ask", np.nan) - out.get("fee", np.nan)).round(3)
     out["flag"] = np.where((out.books_gap >= BOOK_FLAG) & (out.model_gap > 0), "REVIEW", "")
     out.loc[(out.flag == "REVIEW") & out.note.str.contains("assumed out|not out yet", na=False), "flag"] = "REVIEW (check injuries first)"
@@ -227,6 +232,13 @@ def main():
                 + "model_gap is the model's chance minus the ask and fee. It is for information only: in 2016-2026 backtests, "
                 "gaps of 5+ points won at the market's rate, not the model's.\n\n")
         f.write("## Flagged for review\n" + (md(flagged) if len(flagged) else "None today.") + "\n\n")
+        if "kalshi_ask" in out:
+            unpriced = gm[~gm.odds_status.str.startswith("ok") & gm.game.isin(out.dropna(subset=["kalshi_ask"]).game)]
+            f.write(f"## Sportsbook odds check\n{len(gm[gm.game.isin(out.dropna(subset=['kalshi_ask']).game)]) - len(unpriced)} of "
+                    f"{len(gm[gm.game.isin(out.dropna(subset=['kalshi_ask']).game)])} Kalshi games have a usable sportsbook line.\n")
+            for r in unpriced.itertuples(): f.write(f"- {r.sport} {r.date} {r.game}: {r.odds_status}\n")
+            for txt, why in rejected: f.write(f"- Odds row rejected ({why}): {txt}\n")
+            f.write("\n")
         f.write("## All games\n" + md(out) + "\n")
     # running log of every flagged price, so later runs can check results and closing-line value
     if len(flagged):
