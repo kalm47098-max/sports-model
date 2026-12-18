@@ -16,7 +16,9 @@ import numpy as np, pandas as pd
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); D = f"{BASE}/data"; SRC = f"{BASE}/src"
 sys.path.insert(0, SRC)
-EDGE_FLAG = 0.05     # flag only when model beats the ask by 5+ points after fees (from the user's own rule)
+EDGE_FLAG = 0.05     # old rule (model beats the ask by 5+ points); kept only for the report text
+BOOK_FLAG = 0.03     # pick: sportsbook consensus beats the Kalshi ask by 3+ points after the fee, model on the same side
+SELL_AT = 0.85       # sell before the end if the live price reaches 85 cents (reports/nba_cashout.md)
 
 def kalshi_fee(p):   # Kalshi taker fee per $1 contract: 0.07 * P * (1-P), rounded up to the cent
     return np.ceil(0.07 * p * (1 - p) * 100) / 100
@@ -171,6 +173,7 @@ def main():
     ap.add_argument("--kalshi", default=f"{D}/kalshi_today.csv"); ap.add_argument("--outs", default=f"{D}/outs_today.txt")
     ap.add_argument("--date", default=dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))).date().isoformat())  # US Eastern date
     ap.add_argument("--no-refresh", action="store_true")
+    ap.add_argument("--books", default=f"{D}/books_today.csv")
     a = ap.parse_args()
     if not a.no_refresh: refresh()
     outs = [l.strip() for l in open(a.outs)] if os.path.exists(a.outs) else []
@@ -194,17 +197,35 @@ def main():
             rows.append(row)
     out = pd.DataFrame(rows)
     if "edge_after_fee" not in out: out["edge_after_fee"] = np.nan
-    out["flag"] = np.where(out.edge_after_fee >= EDGE_FLAG, "REVIEW", "")
-    # the market beats this model in every backtest, so a big gap usually means news the model lacks
+    out = out.rename(columns={"edge_after_fee": "model_gap"})
+    # Pick rule (changed Dec 18, 2026). In 2016-2026 backtests, games where the model beat the market by 5+ points won at the
+    # market's rate, and the best weight on the model on top of the market was 0 in every season. So a model-vs-Kalshi gap
+    # alone is not a pick. A pick needs Kalshi to be cheaper than the sportsbooks' consensus (the best predictor we have),
+    # with the model on the same side. Sportsbook moneylines go in data/books_today.csv: sport,date,away,home,ml_home,ml_away.
+    books = a.books if os.path.exists(a.books) else None
+    out["books_p"] = np.nan
+    if books:
+        b = pd.read_csv(books)
+        for i, r in out.iterrows():
+            m = b[(b.sport.str.upper() == r.sport) & (b.date.astype(str) == str(r.date)) & (r.game == b.away + " at " + b.home)]
+            if len(m):
+                ih, ia = [(-x / (-x + 100)) if x < 0 else (100 / (x + 100)) for x in (float(m.ml_home.iloc[0]), float(m.ml_away.iloc[0]))]
+                ph = ih / (ih + ia); out.loc[i, "books_p"] = round(ph if r.team == r.game.split(" at ")[1] else 1 - ph, 3)
+    out["books_gap"] = (out.books_p - out.get("kalshi_ask", np.nan) - out.get("fee", np.nan)).round(3)
+    out["flag"] = np.where((out.books_gap >= BOOK_FLAG) & (out.model_gap > 0), "REVIEW", "")
     out.loc[(out.flag == "REVIEW") & out.note.str.contains("assumed out|not out yet", na=False), "flag"] = "REVIEW (check injuries first)"
+    out["sell_at"] = np.where(out.flag != "", SELL_AT, np.nan)
+    out["edge_after_fee"] = out.books_gap
     os.makedirs(f"{BASE}/reports/daily", exist_ok=True)
     out.to_csv(f"{BASE}/reports/daily/{a.date}.csv", index=False)
     flagged = out[out.flag.str.startswith("REVIEW")].sort_values("edge_after_fee", ascending=False)
     with open(f"{BASE}/reports/daily/{a.date}.md", "w") as f:
         f.write(f"# Model vs Kalshi, {a.date}\nPrices: {src}. Review only; nothing was traded.\n"
-                f"Flag rule: model chance minus the Kalshi ask minus the fee is at least {int(EDGE_FLAG*100)} points.\n"
-                "In backtests the betting market was more accurate than this model (NBA log loss 0.597 vs 0.604, NFL 0.610 vs 0.621), "
-                "so treat a flag as a question to check, not a trade.\n\n")
+                f"Pick rule: the sportsbooks' no-vig chance beats the Kalshi ask plus fee by at least {int(BOOK_FLAG*100)} points, and the model agrees. "
+                f"Sell target if a pick's live price reaches {int(SELL_AT*100)} cents.\n"
+                + ("" if books else "No sportsbook odds file (data/books_today.csv) was given, so nothing can be flagged today.\n")
+                + "model_gap is the model's chance minus the ask and fee. It is for information only: in 2016-2026 backtests, "
+                "gaps of 5+ points won at the market's rate, not the model's.\n\n")
         f.write("## Flagged for review\n" + (md(flagged) if len(flagged) else "None today.") + "\n\n")
         f.write("## All games\n" + md(out) + "\n")
     # running log of every flagged price, so later runs can check results and closing-line value

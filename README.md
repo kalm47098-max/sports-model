@@ -64,3 +64,15 @@ Historical odds have one line per game (book and time unknown), so closing-line 
     python3 predict.py nba 2026-12-16 2026-12-17 --out "Luka Doncic"
 Data sources: sportsdataverse-data GitHub releases (ESPN NBA schedules/box scores), nflverse (games, injuries, player stats),
 kyleskom/NBA-Machine-Learning-Sports-Betting (historical NBA moneylines 2007–Jan 2026). `src/fetch_data.py` lists every file and URL.
+
+## Pick rule (changed Dec 18, 2026) and research
+
+- **Pick:** the sportsbooks' no-vig chance beats the Kalshi ask plus fee by 3+ points, and the model is on the same side.
+  Put sportsbook moneylines in `data/books_today.csv` (columns `sport,date,away,home,ml_home,ml_away`, US date, ESPN/Kalshi
+  team codes like `ATL,DEN`, American odds like `-178,149`). Without that file nothing is flagged.
+- **Why:** in 2016-2026 backtests, games where the model beat the market by 5+ points won at the market's rate, and the best
+  weight on the model on top of the market was 0 in every season. `model_gap` stays on the sheet for information only.
+- **Sell target:** 85 cents, if a pick's live price reaches it (`reports/nba_cashout.md`).
+- Research scripts: `src/research_nba.py` (which stats predict winners), `src/research_matchup.py` (style matchups),
+  `src/research_cashout.py` (selling before the end). Results in `reports/nba_research.md`, `nba_matchups.md`, `nba_cashout.md`.
+  They need extra data first: `python3 src/fetch_data.py --research`.

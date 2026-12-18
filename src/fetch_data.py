@@ -11,7 +11,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); D = f"{BASE}
 SDV = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
 NV = "https://github.com/nflverse/nflverse-data/releases/download"
 
-def jobs():
+def jobs(research=False):
     t = dt.date.today()
     nba_last = t.year + (1 if t.month >= 8 else 0); nfl_last = t.year if t.month >= 3 else t.year - 1
     j = [("https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv", "nfl_games.csv", True),
@@ -24,11 +24,16 @@ def jobs():
         j.append((f"{NV}/stats_player/stats_player_week_{y}.parquet", f"nfl_extra/stats_player_week_{y}.parquet", y == nfl_last))
     for y in range(2009, nfl_last + 1):
         j.append((f"{NV}/injuries/injuries_{y}.parquet", f"nfl_extra/injuries_{y}.parquet", y == nfl_last))
+    if research:  # only for src/research_*.py: team box scores and three seasons of play-by-play (about 90 MB)
+        for y in range(2008, nba_last + 1):
+            j.append((f"{SDV}/espn_nba_team_boxscores/team_box_{y}.parquet", f"nba_espn_team/team_box_{y}.parquet", y == nba_last))
+        for y in range(2024, 2027):
+            j.append((f"{SDV}/espn_nba_pbp/play_by_play_{y}.parquet", f"nba_pbp/play_by_play_{y}.parquet", False))
     return j
 
-def main(current=False):
+def main(current=False, research=False):
     bad = 0
-    for url, rel, cur in jobs():
+    for url, rel, cur in jobs(research):
         path = f"{D}/{rel}"
         if os.path.exists(path) and not (current and cur):
             continue
@@ -42,4 +47,4 @@ def main(current=False):
     return bad
 
 if __name__ == "__main__":
-    sys.exit(1 if main("--current" in sys.argv) > 3 else 0)
+    sys.exit(1 if main("--current" in sys.argv, "--research" in sys.argv) > 3 else 0)
