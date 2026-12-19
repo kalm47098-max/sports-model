@@ -3,7 +3,16 @@
 ## Daily review (one command)
 Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
 
-1. Save today's Kalshi game-winner prices to `data/kalshi_today.csv` with columns `ticker,yes_bid,yes_ask` (dollars, e.g. 0.55).
+**Every input carries the time it was read.** The sheet opens with "Inputs and when they were read": each input is FRESH,
+STALE or MISSING. Limits: Kalshi prices 6 hours (30 minutes within 3 hours of the first tip), sportsbook odds 12 hours
+(2 hours near tip), injury report 12 hours (3 hours near tip). Stale or missing prices or odds mean nothing is flagged;
+a stale or missing injury report turns every flag into "check injuries first". A web-fetch tool may return a saved copy
+and give its time ("stored copy"): record that time, not the time of the fetch. Rows also carry `kalshi_read`,
+`books_read` and `tip_utc`. Team records (back-to-backs, rest, home/away, head-to-head) come from the model's own
+results, never from a web page: `python3 src/situational.py LAL --opp DEN`.
+
+1. Save today's Kalshi game-winner prices to `data/kalshi_today.csv` with columns `ticker,yes_bid,yes_ask,retrieved_at`
+   (dollars, e.g. 0.55; retrieved_at in UTC, e.g. 2026-12-19 15:45).
    The public, no-login endpoints are
    `https://external-api.kalshi.com/trade-api/v2/markets?series_ticker=KXNBAGAME&status=open&min_close_ts=<unix now>&limit=1000`
    and the same with `KXNFLGAME`. A market closes about 3 days after its game, so fetch in windows to keep each page small
@@ -11,7 +20,9 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
    (`min_close_ts` avoids stale cached copies. If this machine's shell can reach the API,
    step 1 is skipped automatically; in the build session it could not, so prices were read with a web-fetch tool.)
    A file older than 6 hours is refused.
-2. Optional: list NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Add a line `+Name` for a player confirmed playing who missed the last game, and `+Name@TEAM` (for example `+Aaron Gordon@LAC`) for a player traded to TEAM who hasn't played for them yet. Once a traded player has played for his new team, the model moves him by itself. Trades worth keeping go in `trades.txt` (committed, read every run).
+2. List NBA players ruled out today, one name per line, in `data/outs_today.txt` (from the injury report). Start the
+   file with a line like `# as of: 2026-12-19 15:40 UTC; source: NBA official injury report`, the time of the report
+   itself. Add a line `+Name` for a player confirmed playing who missed the last game, and `+Name@TEAM` (for example `+Aaron Gordon@LAC`) for a player traded to TEAM who hasn't played for them yet. Once a traded player has played for his new team, the model moves him by itself. Trades worth keeping go in `trades.txt` (committed, read every run).
    Without it, each team is assumed to play the roster from its last game; the sheet names stars that missed that game.
 3. Sportsbook moneylines for the same games go in `data/books_today.csv`. **A game with no usable line cannot be flagged.**
    Columns `sport,date,away,home,ml_home,ml_away,source,retrieved_at`, one row per game per source, for example

@@ -23,6 +23,8 @@ SELL_AT = 0.85       # sell before the end if the live price reaches 85 cents (r
 def kalshi_fee(p):   # Kalshi taker fee per $1 contract: 0.07 * P * (1-P), rounded up to the cent
     return np.ceil(0.07 * p * (1 - p) * 100) / 100
 
+REFRESH_WARNINGS = []
+
 def refresh():
     yr = dt.date.today().year + (1 if dt.date.today().month >= 8 else 0)      # NBA season end year
     nfl_season = dt.date.today().year if dt.date.today().month >= 3 else dt.date.today().year - 1
@@ -40,6 +42,7 @@ def refresh():
             os.replace(tmp, path)
         else:
             print(f"warning: could not refresh {os.path.basename(path)}; using the saved copy", file=sys.stderr)
+            REFRESH_WARNINGS.append(os.path.basename(path))
             if os.path.exists(tmp): os.remove(tmp)
     for mod in ("nba_features.py", "nfl_features.py"):
         subprocess.run([sys.executable, "-W", "ignore", f"{SRC}/{mod}"], cwd=SRC, check=True, stdout=subprocess.DEVNULL)
@@ -86,12 +89,14 @@ def kalshi_prices(path):
                   "with KXNFLGAME (add &min_close_ts=<unix time> to get a fresh copy), save ticker,yes_bid,yes_ask to that CSV, "
                   "and run again.", file=sys.stderr)
             return pd.DataFrame(), "none"
-        age_h = (dt.datetime.now().timestamp() - os.path.getmtime(path)) / 3600
-        if age_h > 6:
-            print(f"{path} is {age_h:.0f} hours old; save fresh Kalshi prices first.", file=sys.stderr)
+        import freshness as fr
+        t, how = fr.csv_asof(path)
+        age_h = (dt.datetime.now(dt.timezone.utc) - t).total_seconds() / 3600
+        if age_h > fr.LIMITS["Kalshi prices"][0]:
+            print(f"{path} was read {age_h:.0f} hours ago ({how}); save fresh Kalshi prices first.", file=sys.stderr)
             return pd.DataFrame(), "none (saved prices too old)"
         k = pd.read_csv(path); rows = k.to_dict("records")
-        src = f"{os.path.basename(path)} (saved {dt.datetime.fromtimestamp(os.path.getmtime(path), dt.timezone.utc):%Y-%m-%d %H:%M} UTC)"
+        src = f"{os.path.basename(path)} (read {fr.fmt(t)}, {how})"
     k = pd.DataFrame(rows)
     parsed = k.ticker.map(parse_ticker)
     k = k[parsed.notna()].copy()
@@ -219,10 +224,41 @@ def main():
     out["books_gap"] = (out.books_p - out.get("kalshi_ask", np.nan) - out.get("fee", np.nan)).round(3)
     out["flag"] = np.where((out.books_gap >= BOOK_FLAG) & (out.model_gap > 0), "REVIEW", "")
     out.loc[(out.flag == "REVIEW") & out.note.str.contains("assumed out|not out yet", na=False), "flag"] = "REVIEW (check injuries first)"
-    out["sell_at"] = np.where(out.flag != "", SELL_AT, np.nan)
     out["edge_after_fee"] = out.books_gap
     os.makedirs(f"{BASE}/reports/daily", exist_ok=True)
     out.to_csv(f"{BASE}/reports/daily/{a.date}.csv", index=False)
+    # --- freshness of every input (Dec 19, 2026): each number in the sheet carries the time it was read ---
+    import freshness as fr
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    tips = {}
+    for sport in ("nba", "nfl"):
+        cols = ["date", "home", "away", "t"] if sport == "nba" else ["date", "home_team", "away_team", "t"]
+        ff = pd.read_parquet(f"{D}/{sport}_features.parquet", columns=cols).rename(columns={"home_team": "home", "away_team": "away"})
+        tt = pd.to_datetime(ff.t)
+        tt = tt.dt.tz_localize("UTC") if sport == "nba" and tt.dt.tz is None else (tt.dt.tz_localize("America/New_York").dt.tz_convert("UTC") if tt.dt.tz is None else tt.dt.tz_convert("UTC"))
+        for d0, h0, a0, t0 in zip(pd.to_datetime(ff.date).dt.date, ff.home, ff.away, tt): tips[(sport.upper(), d0, f"{a0} at {h0}")] = t0
+    out["tip_utc"] = [tips.get((r.sport, pd.Timestamp(r.date).date(), r.game)) for r in out.itertuples()]
+    k_t, k_how = (None, "API, live") if src.startswith("Kalshi public API") else fr.csv_asof(a.kalshi)
+    if src.startswith("Kalshi public API"): k_t = now_utc
+    b_t, b_how = fr.csv_asof(a.books)
+    o_t, o_how, o_src = fr.outs_asof(a.outs)
+    first_nba_tip = min([t for t, s_ in zip(out.tip_utc, out.sport) if s_ == "NBA" and t is not None and pd.notna(t) and t > now_utc], default=None)
+    inputs = []
+    for name, t, how, tip in (("Kalshi prices", k_t, k_how, first_nba_tip), ("Sportsbook odds", b_t, b_how, first_nba_tip),
+                              ("Injury report", o_t, o_how + (f"; source: {o_src}" if o_src else ""), first_nba_tip)):
+        st_, age, lim = fr.status(name, t, tip, now_utc)
+        inputs.append((name, st_, t, how, age, lim))
+    latest = {sp: pd.read_parquet(f"{D}/{sp}_features.parquet").query("done").date.max() for sp in ("nba", "nfl")}
+    out["kalshi_read"] = np.where(out.get("kalshi_ask", pd.Series(np.nan, index=out.index)).notna(), fr.fmt(k_t), "")
+    if good is not None and len(good):
+        bt = good.assign(game=good.away + " at " + good.home).groupby("game").retrieved_at.min().to_dict()
+        out["books_read"] = out.game.map(bt).fillna("")
+    stale = {n for n, st_, *_ in inputs if st_ != "fresh"}
+    if "Sportsbook odds" in stale or "Kalshi prices" in stale:
+        out.loc[out.flag != "", "flag"] = ""
+    elif "Injury report" in stale:
+        out.loc[out.flag == "REVIEW", "flag"] = "REVIEW (check injuries first)"
+    out["sell_at"] = np.where(out.flag != "", SELL_AT, np.nan)
     flagged = out[out.flag.str.startswith("REVIEW")].sort_values("edge_after_fee", ascending=False)
     with open(f"{BASE}/reports/daily/{a.date}.md", "w") as f:
         f.write(f"# Model vs Kalshi, {a.date}\nPrices: {src}. Review only; nothing was traded.\n"
@@ -231,6 +267,18 @@ def main():
                 + ("" if books else "No sportsbook odds file (data/books_today.csv) was given, so nothing can be flagged today.\n")
                 + "model_gap is the model's chance minus the ask and fee. It is for information only: in 2016-2026 backtests, "
                 "gaps of 5+ points won at the market's rate, not the model's.\n\n")
+        f.write(f"## Inputs and when they were read (sheet made {fr.fmt(now_utc)})\n")
+        for name, st_, t, how, age, lim in inputs:
+            f.write(f"- {name}: {st_.upper()}, read {fr.fmt(t)} ({how})"
+                    + (f", {age:.1f} h old, limit {lim:g} h" if age is not None else "") + "\n")
+        f.write(f"- Game results: NBA through {latest['nba']:%Y-%m-%d}, NFL through {latest['nfl']:%Y-%m-%d} (ESPN and nflverse data)"
+                + (f"; could not refresh {', '.join(REFRESH_WARNINGS)}, so older saved copies were used" if REFRESH_WARNINGS else "") + "\n")
+        if stale & {"Sportsbook odds", "Kalshi prices"}:
+            f.write(f"- Nothing is flagged because {' and '.join(sorted(stale & {'Sportsbook odds', 'Kalshi prices'}))} "
+                    "are missing or too old to act on.\n")
+        elif "Injury report" in stale:
+            f.write("- The injury report is missing or old, so every flag says check injuries first.\n")
+        f.write("\n")
         f.write("## Flagged for review\n" + (md(flagged) if len(flagged) else "None today.") + "\n\n")
         nba_flags = flagged[flagged.sport == "NBA"]
         if len(nba_flags):

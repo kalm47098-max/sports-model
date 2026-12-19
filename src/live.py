@@ -82,8 +82,9 @@ def pregame_default(date, game, home):
     d = pd.read_csv(f); r = d[(d.game == game) & (d.team == home)]
     if r.empty: return None, "none"
     r = r.iloc[0]
-    if pd.notna(r.get("books_p")): return float(r.books_p), "sportsbooks before tip (review sheet)"
-    return float(r.model), "pregame model (review sheet)"
+    made = dt.datetime.fromtimestamp(os.path.getmtime(f), dt.timezone.utc)
+    if pd.notna(r.get("books_p")): return float(r.books_p), f"sportsbooks, review sheet made {made:%Y-%m-%d %H:%M} UTC"
+    return float(r.model), f"pregame model, review sheet made {made:%Y-%m-%d %H:%M} UTC"
 
 
 def main():
