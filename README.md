@@ -48,6 +48,22 @@ Read only: no Kalshi sign-in, no orders. Trading stays a person's decision.
    Data files and reports are not kept in git (`.gitignore`); they are rebuilt each run. The pick log only builds up where
    the folder is kept between runs (the project folder); a fresh copy starts with an empty log.
 
+## Live in-game tracker (NBA)
+Read only, no Kalshi sign-in, no orders.
+
+    python3 src/live.py --game "LAL at MIN"                    # one check: score, time left, model, Kalshi bid/ask, edge after fee
+    python3 src/live.py --game "LAL at MIN" --watch 120         # repeat every 2 minutes until the game ends, ALERT at 10+ points
+
+- Score and price come straight from ESPN's and Kalshi's public APIs when the machine can reach them. Where it can't
+  (cloud sessions here can't), pass `--score "LAL 66 MIN 60 Q3 10:21" --score-time <UTC>` and
+  `--kalshi "70,71" --kalshi-time <UTC>` (home team's yes bid,ask in cents). Readings older than 3 minutes, or with no
+  read time, are marked STALE and no edge is shown. A web-fetch tool often returns old saved copies of ESPN pages, so a
+  score read that way must carry the copy's own time.
+- Model: `src/live_model.py` (pregame chance + score margin + time left + possession, fit on 2023-25 play-by-play,
+  tested on 2025-27: `reports/nba_live_model.md`). Backtest against real Kalshi in-game prices: `src/live_backtest.py`
+  (`reports/nba_live_backtest.md`), using Kalshi's public minute candles saved in `data/kalshi_candles/`.
+- Every check is appended to `reports/live_log.csv`, to build evidence on whether live gaps pay.
+
 ## Models
 Features (all pre-game): margin-of-victory Elo, fast/slow point-margin ratings, season margin, rest/back-to-back, home edge.
 NBA: lineup-adjusted rating for every team from player values (decayed Game Score per minute and on-court plus-minus per
