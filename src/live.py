@@ -4,7 +4,7 @@ Read only. Never signs in to Kalshi and never trades.
 
     python3 src/live.py --game "LAL at MIN" [--date 2026-12-18]
         [--score "LAL 66 MIN 60 Q3 10:21" --score-time "2026-12-19 02:25"]
-        [--kalshi "70,71" --kalshi-time "2026-12-19 02:25"]      (home team's yes bid,ask in cents)
+        [--kalshi "MIN 29,30" --kalshi-time "2026-12-19 02:25"]  (one team's yes bid,ask in cents, team named)
         [--pregame 0.52]                                          (home team's chance before tip)
         [--watch 120 --alert-at 0.10]   repeat every 120 seconds until the game ends; print ALERT when a side's edge
                                         after the fee reaches 10 points on fresh data (needs direct access to both APIs,
@@ -119,7 +119,11 @@ def check(a):
     except Exception as e:
         if not a.kalshi: kp = None; notes.append(f"Kalshi price not available here ({type(e).__name__}); pass --kalshi and --kalshi-time.")
         else:
-            b, k = [float(x) / 100 for x in a.kalshi.split(",")]
+            m = re.match(r"\s*([A-Za-z]+)\s+(\d+)\s*,\s*(\d+)\s*$", a.kalshi)
+            if not m or m.group(1).upper() not in (home, away):
+                sys.exit(f'--kalshi should name the team, like "{home} 29,30"')
+            b, k = int(m.group(2)) / 100, int(m.group(3)) / 100
+            if m.group(1).upper() == away: b, k = 1 - k, 1 - b         # turn the away team's price into the home team's
             kp = dict(bid=b, ask=k, age=age_min(a.kalshi_time) if a.kalshi_time else None, last_trade_min=None)
             kp["source"] = "price given by hand" + (f", read {kp['age']:.0f} min ago" if kp["age"] is not None else ", read time unknown")
 

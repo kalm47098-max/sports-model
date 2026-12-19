@@ -56,7 +56,7 @@ Read only, no Kalshi sign-in, no orders.
 
 - Score and price come straight from ESPN's and Kalshi's public APIs when the machine can reach them. Where it can't
   (cloud sessions here can't), pass `--score "LAL 66 MIN 60 Q3 10:21" --score-time <UTC>` and
-  `--kalshi "70,71" --kalshi-time <UTC>` (home team's yes bid,ask in cents). Readings older than 3 minutes, or with no
+  `--kalshi "MIN 29,30" --kalshi-time <UTC>` (one named team's yes bid,ask in cents). Readings older than 3 minutes, or with no
   read time, are marked STALE and no edge is shown. A web-fetch tool often returns old saved copies of ESPN pages, so a
   score read that way must carry the copy's own time.
 - Model: `src/live_model.py` (pregame chance + score margin + time left + possession, fit on 2023-25 play-by-play,
