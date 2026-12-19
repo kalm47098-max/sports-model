@@ -232,6 +232,15 @@ def main():
                 + "model_gap is the model's chance minus the ask and fee. It is for information only: in 2016-2026 backtests, "
                 "gaps of 5+ points won at the market's rate, not the model's.\n\n")
         f.write("## Flagged for review\n" + (md(flagged) if len(flagged) else "None today.") + "\n\n")
+        nba_flags = flagged[flagged.sport == "NBA"]
+        if len(nba_flags):
+            f.write("## Watch during the game (run on a computer that can reach ESPN and Kalshi)\n")
+            for r in nba_flags.itertuples():
+                home = r.game.split(" at ")[1]
+                pre = r.books_p if r.team == home else 1 - r.books_p
+                f.write(f"    python3 src/live.py --game \"{r.game}\" --date {r.date} --pregame {pre:.3f} --watch 120\n")
+            f.write("Alerts need a fresh score and price; in replays, alerts from a score even a minute late lost money. "
+                    f"Sell target for a pick: {int(SELL_AT*100)} cents.\n\n")
         if "kalshi_ask" in out:
             unpriced = gm[~gm.odds_status.str.startswith("ok") & gm.game.isin(out.dropna(subset=["kalshi_ask"]).game)]
             f.write(f"## Sportsbook odds check\n{len(gm[gm.game.isin(out.dropna(subset=['kalshi_ask']).game)]) - len(unpriced)} of "
