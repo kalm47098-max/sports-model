@@ -280,6 +280,16 @@ def main():
             f.write("- The injury report is missing or old, so every flag says check injuries first.\n")
         f.write("\n")
         f.write("## Flagged for review\n" + (md(flagged) if len(flagged) else "None today.") + "\n\n")
+        near = out[(out.flag == "") & out.books_gap.notna()].sort_values("books_gap", ascending=False).head(3)
+        if len(near):
+            f.write(f"## Closest calls (below the bar, not picks)\nThe 3 sides closest to the {int(BOOK_FLAG*100)}-point bar. "
+                    "They did not qualify; shown only so you can see where the numbers lean.\n")
+            for r in near.itertuples():
+                why = ("gap below the bar" if r.books_gap < BOOK_FLAG else "model disagrees" if not (r.model_gap > 0) else "an input was stale")
+                f.write(f"- {r.sport} {r.date} {r.game}, {r.team}: Kalshi ask {r.kalshi_ask*100:.0f}c (read {r.kalshi_read}), "
+                        f"sportsbooks {r.books_p:.0%} (read {getattr(r, 'books_read', '') or 'unknown'}), gap after fee {r.books_gap*100:+.1f} pts, "
+                        f"model {r.model:.0%}; not a pick because: {why}.\n")
+            f.write("\n")
         nba_flags = flagged[flagged.sport == "NBA"]
         if len(nba_flags):
             f.write("## Watch during the game (run on a computer that can reach ESPN and Kalshi)\n")
