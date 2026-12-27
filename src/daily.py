@@ -17,7 +17,7 @@ import numpy as np, pandas as pd
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); D = f"{BASE}/data"; SRC = f"{BASE}/src"
 sys.path.insert(0, SRC)
 EDGE_FLAG = 0.05     # old rule (model beats the ask by 5+ points); kept only for the report text
-BOOK_FLAG = 0.03     # pick: sportsbook consensus beats the Kalshi ask by 3+ points after the fee, model on the same side
+BOOK_FLAG = 0.03     # pick: sportsbook no-vig chance (the win chance since Dec 27, 2026) beats the Kalshi ask by 3+ points after the fee
 SELL_AT = 0.85       # sell before the end if the live price reaches 85 cents (reports/nba_cashout.md)
 
 def kalshi_fee(p):   # Kalshi taker fee per $1 contract: 0.07 * P * (1-P), rounded up to the cent
@@ -222,7 +222,10 @@ def main():
     out["books_p"] = np.where(out.team == out.game.str.split(" at ").str[1], out.books_p_home, 1 - out.books_p_home).round(3)
     out = out.drop(columns="books_p_home")
     out["books_gap"] = (out.books_p - out.get("kalshi_ask", np.nan) - out.get("fee", np.nan)).round(3)
-    out["flag"] = np.where((out.books_gap >= BOOK_FLAG) & (out.model_gap > 0), "REVIEW", "")
+    # Dec 27, 2026 (mk's choice): the sportsbooks' no-vig chance is the win chance. The model no longer has to agree:
+    # in every backtest the best weight on the model on top of the sportsbook line was 0. Its number stays as information.
+    out["win_chance"] = out.books_p
+    out["flag"] = np.where(out.books_gap >= BOOK_FLAG, "REVIEW", "")
     out.loc[(out.flag == "REVIEW") & out.note.str.contains("assumed out|not out yet", na=False), "flag"] = "REVIEW (check injuries first)"
     out["edge_after_fee"] = out.books_gap
     os.makedirs(f"{BASE}/reports/daily", exist_ok=True)
@@ -262,11 +265,11 @@ def main():
     flagged = out[out.flag.str.startswith("REVIEW")].sort_values("edge_after_fee", ascending=False)
     with open(f"{BASE}/reports/daily/{a.date}.md", "w") as f:
         f.write(f"# Model vs Kalshi, {a.date}\nPrices: {src}. Review only; nothing was traded.\n"
-                f"Pick rule: the sportsbooks' no-vig chance beats the Kalshi ask plus fee by at least {int(BOOK_FLAG*100)} points, and the model agrees. "
+                f"Win chance = the sportsbooks' no-vig chance. Pick rule: the win chance beats the Kalshi ask plus fee by at least {int(BOOK_FLAG*100)} points. "
                 f"Sell target if a pick's live price reaches {int(SELL_AT*100)} cents.\n"
                 + ("" if books else "No sportsbook odds file (data/books_today.csv) was given, so nothing can be flagged today.\n")
-                + "model_gap is the model's chance minus the ask and fee. It is for information only: in 2016-2026 backtests, "
-                "gaps of 5+ points won at the market's rate, not the model's.\n\n")
+                + "The model's own chance (model, model_gap) is shown for information only and no longer decides picks: "
+                "in 2016-2026 backtests it never added accuracy to the sportsbook line.\n\n")
         f.write(f"## Inputs and when they were read (sheet made {fr.fmt(now_utc)})\n")
         for name, st_, t, how, age, lim in inputs:
             f.write(f"- {name}: {st_.upper()}, read {fr.fmt(t)} ({how})"
@@ -285,10 +288,10 @@ def main():
             f.write(f"## Closest calls (below the bar, not picks)\nThe 3 sides closest to the {int(BOOK_FLAG*100)}-point bar. "
                     "They did not qualify; shown only so you can see where the numbers lean.\n")
             for r in near.itertuples():
-                why = ("gap below the bar" if r.books_gap < BOOK_FLAG else "model disagrees" if not (r.model_gap > 0) else "an input was stale")
+                why = "gap below the bar" if r.books_gap < BOOK_FLAG else "an input was stale"
                 f.write(f"- {r.sport} {r.date} {r.game}, {r.team}: Kalshi ask {r.kalshi_ask*100:.0f}c (read {r.kalshi_read}), "
                         f"sportsbooks {r.books_p:.0%} (read {getattr(r, 'books_read', '') or 'unknown'}), gap after fee {r.books_gap*100:+.1f} pts, "
-                        f"model {r.model:.0%}; not a pick because: {why}.\n")
+                        f"model {r.model:.0%} (information only); not a pick because: {why}.\n")
             f.write("\n")
         nba_flags = flagged[flagged.sport == "NBA"]
         if len(nba_flags):
@@ -312,7 +315,13 @@ def main():
         log = f"{BASE}/reports/flag_log.csv"
         flagged.assign(logged_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), price_source=src) \
                .to_csv(log, mode="a", header=not os.path.exists(log), index=False)
+    # Price pairs (Dec 27, 2026): every game's Kalshi price next to the sportsbook chance, each with its read time, whether
+    # or not the inputs were fresh enough to flag. Lets us measure how often and by how much Kalshi is cheaper than the books.
+    import price_log as pl
+    rows = pl.rows_from_sheet(out, now_utc, src)
+    pl.add(rows, f"{BASE}/reports/price_log.csv")
     print(open(f"{BASE}/reports/daily/{a.date}.md").read())
+    print(pl.to_block(rows))
 
 if __name__ == "__main__":
     main()

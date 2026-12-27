@@ -48,7 +48,7 @@ results, never from a web page: `python3 src/situational.py LAL --opp DEN`.
    (`src/fetch_data.py`, about 45 MB on a fresh copy, about 30 seconds), refreshes the current season, refits the models,
    and writes:
    - `reports/daily/<US date>.md` and `.csv`: every NBA game today and tomorrow and every NFL game in the next 7 days,
-     model chance, Kalshi bid/ask, fee, sportsbook chance and edge after fee. Rows are flagged under the pick rule below;
+     win chance (the sportsbooks' no-vig chance), Kalshi bid/ask, fee, edge after fee, and the model's chance for information. Rows are flagged under the pick rule below;
      flags whose gap may come from injury news say "check injuries first". Flagged rows are appended to `reports/flag_log.csv`.
      The "Sportsbook odds check" section lists games without a usable line and why. "Closest calls" lists the 3 sides
      nearest the bar each day, clearly marked as not picks, with the reason each one fell short.
@@ -57,8 +57,14 @@ results, never from a web page: `python3 src/situational.py LAL --opp DEN`.
    - `reports/graded.md` and `.csv`: every flagged pick in `reports/flag_log.csv` scored against the final result
      (won or lost, profit per $1 contract at the logged ask after the fee). Run on its own with `python3 src/grade.py`.
    Whole run: about 1.5 minutes on a fresh copy. Pass `--date YYYY-MM-DD` to review another day.
-   Data files and reports are not kept in git (`.gitignore`); they are rebuilt each run. The pick log only builds up where
-   the folder is kept between runs (the project folder); a fresh copy starts with an empty log.
+   - `reports/price_log.csv`: one row per game, every run, with Kalshi's bid/ask for both teams and the sportsbook chance,
+     each with the time it was read, kept even when an input is too old to flag. The same rows are printed at the end of the
+     output between `BEGIN PRICE ROWS` and `END PRICE ROWS`. On a fresh copy the file starts empty, so a run that can't keep
+     the folder should pass that block on; anyone with the project folder adds it with
+     `python3 src/price_log.py add < block.txt` (repeats are ignored). `python3 src/price_log.py summary` says how often, and by
+     how much, Kalshi was cheaper than the books after the fee.
+   Data files and reports are not kept in git (`.gitignore`); they are rebuilt each run. The pick log and price log only build
+   up where the folder is kept between runs (the project folder); a fresh copy starts with empty logs.
 
 ## Live in-game tracker (NBA)
 Read only, no Kalshi sign-in, no orders.
@@ -110,9 +116,11 @@ Historical odds have one line per game (book and time unknown), so closing-line 
 Data sources: sportsdataverse-data GitHub releases (ESPN NBA schedules/box scores), nflverse (games, injuries, player stats),
 kyleskom/NBA-Machine-Learning-Sports-Betting (historical NBA moneylines 2007–Jan 2026). `src/fetch_data.py` lists every file and URL.
 
-## Pick rule (changed Dec 18, 2026) and research
+## Pick rule (changed Dec 18 and Dec 27, 2026) and research
 
-- **Pick:** the sportsbooks' no-vig chance beats the Kalshi ask plus fee by 3+ points, and the model is on the same side.
+- **Win chance:** the sportsbooks' no-vig chance (since Dec 27, 2026). The model's chance stays on the sheet for information.
+- **Pick:** the win chance beats the Kalshi ask plus fee by 3+ points. Since Dec 27 the model no longer has to agree
+  (before that it did), because no backtest found the model adding accuracy to the sportsbook line.
   Sportsbook moneylines go in `data/books_today.csv` (step 3 of the daily review; checks are in `src/books.py`).
 - **Why:** in 2016-2026 backtests, games where the model beat the market by 5+ points won at the market's rate, and the best
   weight on the model on top of the market was 0 in every season. `model_gap` stays on the sheet for information only.
