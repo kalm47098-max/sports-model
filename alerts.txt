@@ -1,0 +1,5 @@
+# Which games get pregame and halftime alerts. One setting, read by src/pregame.py and src/halftime.py.
+#   flags               only games where the sportsbooks' chance beats the Kalshi ask plus fee by 3+ points
+#   flags_and_warriors  those, plus every Warriors game (with Curry's status)
+#   all                 every game that starts in the window
+games: flags_and_warriors

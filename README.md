@@ -130,3 +130,31 @@ kyleskom/NBA-Machine-Learning-Sports-Betting (historical NBA moneylines 2007–J
   They need extra data first: `python3 src/fetch_data.py --research`.
 
 - `src/research_round5.py` (Dec 26, 2026; `--nfl` for NFL): walk-forward by season with the last seasons kept untouched. 13 NBA and 7 NFL variants. Nothing beat the sportsbook line on the untouched seasons (NBA 2024-26: market 68.3% / 0.5932, current model 66.8% / 0.6043, best market-plus-adjustment 68.3% / 0.5928, gain inside noise; NFL 2023-26: market 68.2% / 0.6088, model 65.6% / 0.6204). Picking only heavy favorites at the book price + 1c loses after Kalshi's fee in most NBA seasons. Open-to-close line movement can't be tested: the odds data holds one line per game. Model and pick rule unchanged. Reports: reports/round5_nba.md, reports/round5_nfl.md.
+
+## Pregame and halftime alerts (Dec 27, 2026)
+Which games get alerts is one setting in `alerts.txt`: `games: flags`, `flags_and_warriors` (default) or `all`.
+
+- **When:** `python3 src/schedule.py --days 7` lists start times (UTC) from ESPN's NBA schedule and nflverse's NFL schedule,
+  grouped so starts within 60 minutes share one pregame run (`--merge 0` gives one run 30 minutes before every start).
+  It prints each run's time and the `--window` to pass.
+- **Pregame (about 30 minutes before the first start in a group):** save fresh Kalshi prices and sportsbook odds as in
+  steps 1 and 3 of the daily review (read times required) and the injury report as in step 2 (for Warriors games, write
+  `+Stephen Curry` if he is confirmed playing, or his name if he is out). Then run
+
+      python3 -m pip install -q -r requirements.txt && python3 -W ignore src/pregame.py --window <minutes>
+
+  It downloads only the two schedule files (no model refit; about 20 seconds). First line `ALERTS: <n>`. Rule: the
+  sportsbooks' no-vig chance beats the Kalshi ask plus fee by 3+ points; near tip Kalshi prices must be under 30 minutes
+  old and odds under 2 hours, or nothing is sent. It ends with "Halftime check wanted for" (the games that need one) and
+  the price block (BEGIN/END PRICE ROWS), like the nightly review.
+- **Halftime:** one check per game the pregame run listed, about 70 minutes after an NBA tip or 95 minutes after an NFL
+  kickoff:
+
+      python3 src/halftime.py --sport NBA --game "MIN at GS" --score "MIN 55 GS 50 HALF" --score-time "<UTC>" \
+          --kalshi "GS 40,41" --kalshi-time "<UTC>" --pregame <home sportsbook chance from the pregame run>
+
+  It sends nothing unless the score was read at halftime within 10 minutes and the Kalshi price within 3 minutes, each
+  with its read time. It also says when a side's bid has reached the 85c sell target.
+  **Web-fetch tools tested on Dec 27 returned old saved copies of ESPN and CBS scoreboards (7 to 16 hours old), so a
+  scheduled run that only has a web-fetch tool will normally be refused by these checks.** A live browser read of ESPN's
+  game page worked on Dec 20.
