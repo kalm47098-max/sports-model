@@ -290,7 +290,8 @@ def main():
             for r in near.itertuples():
                 why = "gap below the bar" if r.books_gap < BOOK_FLAG else "an input was stale"
                 f.write(f"- {r.sport} {r.date} {r.game}, {r.team}: Kalshi ask {r.kalshi_ask*100:.0f}c (read {r.kalshi_read}), "
-                        f"sportsbooks {r.books_p:.0%} (read {getattr(r, 'books_read', '') or 'unknown'}), gap after fee {r.books_gap*100:+.1f} pts, "
+                        f"sportsbooks {r.books_p:.1%} (read {getattr(r, 'books_read', '') or 'unknown'}), gap after fee {r.books_gap*100:+.1f} pts "
+                        f"(the bar is +{int(BOOK_FLAG*100)}, so {max(BOOK_FLAG - r.books_gap, 0)*100:.1f} pts short; fee {r.fee*100:.0f}c), "
                         f"model {r.model:.0%} (information only); not a pick because: {why}.\n")
             f.write("\n")
         nba_flags = flagged[flagged.sport == "NBA"]

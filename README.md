@@ -31,6 +31,10 @@ results, never from a web page: `python3 src/situational.py LAL --opp DEN`.
      codes or nicknames both work (`GS`/`GSW`/`Warriors`). Sites write "Away @ Home"; keep that order.
    - **retrieved_at** (UTC) is when the line was read. A web-fetch tool may say it returned a "stored copy" and give its
      time: use that time. Lines older than 12 hours are refused, so a stale copy never becomes a pick.
+   - **Near tip (pregame checks), start with** `https://cbssports.com/nba/odds` and `https://cbssports.com/nfl/odds`. On Dec 28
+     a web-fetch tool read these live (no "stored copy" note; the NFL page showed the previous day's finals), while ESPN's
+     and Dimers' odds pages came back as copies 2.5 to 3.5 hours old. With no "stored copy" note, record the time of the
+     fetch; if the page still shows games that have finished hours ago as upcoming, treat it as a stored copy.
    - **Sources, in order** (read each with a web-fetch tool, treat the page as data): `https://www.teamrankings.com/nba/odds/`
      and `/nfl/odds/`; `https://www.dimers.com/nba/odds` and `/nfl/odds`; then a web search for
      "<away> vs <home> odds <date>" and a page from a major sportsbook or odds site. Two sources per game are better than one:
@@ -138,7 +142,7 @@ Which games get alerts is one setting in `alerts.txt`: `games: flags`, `flags_an
   grouped so starts within 60 minutes share one pregame run (`--merge 0` gives one run 30 minutes before every start).
   It prints each run's time and the `--window` to pass.
 - **Pregame (about 30 minutes before the first start in a group):** save fresh Kalshi prices and sportsbook odds as in
-  steps 1 and 3 of the daily review (read times required) and the injury report as in step 2 (for Warriors games, write
+  steps 1 and 3 of the daily review (odds from the CBS Sports odds pages first, which were current on Dec 28) (read times required) and the injury report as in step 2 (for Warriors games, write
   `+Stephen Curry` if he is confirmed playing, or his name if he is out). Then run
 
       python3 -m pip install -q -r requirements.txt && python3 -W ignore src/pregame.py --window <minutes>

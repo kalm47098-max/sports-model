@@ -100,10 +100,11 @@ def main():
             line += f"no pick (missing {'sportsbook line' if pd.isna(bp_home) else 'Kalshi price'}: {status_txt})"
         else:
             side, bp, ask, gap = best
-            line += (f"{'ALERT: buy ' + side if flag else 'no pick'}; sportsbooks {bp:.0%} (read {bt.get(game, '?')}), "
+            line += (f"{'ALERT: buy ' + side if flag else 'no pick'}; sportsbooks {bp:.1%} (read {bt.get(game, '?')}), "
                      f"Kalshi ask {ask*100:.0f}c (read {fr.fmt(k_t)}), gap after fee {gap*100:+.1f} pts")
             if flag: line += f"; buy at or below {int(round((bp - BOOK_FLAG - kalshi_fee(ask)) * 100))}c, sell target {int(SELL_AT*100)}c"
             elif best[3] >= BOOK_FLAG: line += f"; not sent because {', '.join(stale)} too old"
+            else: line += f" (the bar is +{int(BOOK_FLAG*100)}, so {(BOOK_FLAG - gap)*100:.1f} pts short)"
         news = [s for t in (r.home, r.away) for s in star_status(t, outs_lines)]
         if news: line += "; " + "; ".join(news)
         if "Injury report" in stale and (flag or warriors): line += "; injury report too old: check late news before acting"
